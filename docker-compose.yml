@@ -1,0 +1,368 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: sma-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    ports:
+      - "5433:5432"   # 5433 on host to avoid clashing with a local Postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - devboard-network
+
+  mongo:
+    image: mongo:7
+    container_name: sma-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: password.intern
+    volumes:
+      - mongo-data:/data/db
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - devboard-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: sma-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - devboard-network
+
+  issue-tracker:
+    build:
+      context: ../devboard-issue-tracker
+      dockerfile: Dockerfile
+    container_name: sma-issue-tracker
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../devboard-issue-tracker:/app
+    command: uvicorn devboard_issue_tracker.asgi:application --host 0.0.0.0 --port 8000 --reload
+    env_file:
+      - ../devboard-issue-tracker/.env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/devboard_issue_tracker
+      ALLOWED_HOSTS: "localhost,127.0.0.1,issue-tracker,0.0.0.0"
+      DEVBOARD_AUTH_URL: http://auth:8003
+      DEVBOARD_FILES_URL: http://files:8001
+      DEVBOARD_INTEGRATIONS_URL: http://integrations:8002
+      DEVBOARD_EMAIL_URL: http://email:8004
+      DEVBOARD_ANALYTICS_URL: http://analytics:8005
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth:
+        condition: service_started
+      files:
+        condition: service_started
+      integrations:
+        condition: service_started
+      email:
+        condition: service_started
+      analytics:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  files:
+    build:
+      context: ../devboard-files
+      dockerfile: Dockerfile
+    container_name: sma-files
+    ports:
+      - "8001:8001"
+    volumes:
+      - ../devboard-files:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+    env_file:
+      - ../devboard-files/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_files
+      MINIO_ENDPOINT: minio:9000
+      MINIO_PUBLIC_ENDPOINT: localhost:9000
+      MINIO_SECURE: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  auth:
+    build:
+      context: ../devboard-auth
+      dockerfile: Dockerfile
+    container_name: sma-auth
+    ports:
+      - "8003:8003"
+    volumes:
+      - ../devboard-auth:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8003 --reload
+    env_file:
+      - ../devboard-auth/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_auth
+    depends_on:
+      postgres:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  email:
+    build:
+      context: ../devboard-email
+      dockerfile: Dockerfile
+    container_name: sma-email
+    ports:
+      - "8004:8004"
+    volumes:
+      - ../devboard-email:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8004 --reload
+    env_file:
+      - ../devboard-email/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  integrations:
+    build:
+      context: ../devboard-integrations
+      dockerfile: Dockerfile
+    container_name: sma-integrations
+    ports:
+      - "8002:8002"
+    volumes:
+      - ../devboard-integrations:/app
+    command: uvicorn app.main:asgi_app --host 0.0.0.0 --port 8002 --reload
+    env_file:
+      - ../devboard-integrations/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_integrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  integrations-worker:
+    build:
+      context: ../devboard-integrations
+      dockerfile: Dockerfile
+    container_name: sma-integrations-worker
+    volumes:
+      - ../devboard-integrations:/app
+    command: python -m app.workers.integrations_worker
+    env_file:
+      - ../devboard-integrations/.env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/devboard_integrations
+    depends_on:
+      - integrations
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  notifications-worker:
+    build:
+      context: ../devboard-integrations
+      dockerfile: Dockerfile
+    container_name: sma-notifications-worker
+    volumes:
+      - ../devboard-integrations:/app
+    command: python -m app.workers.notifications_worker
+    env_file:
+      - ../devboard-integrations/.env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/devboard_integrations
+    depends_on:
+      - integrations
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  analytics:
+    build:
+      context: ../devboard-analytics
+      dockerfile: Dockerfile
+    container_name: sma-analytics
+    ports:
+      - "8005:8005"
+    volumes:
+      - ../devboard-analytics:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8005 --reload
+    env_file:
+      - ../devboard-analytics/.env
+    environment:
+      POSTGRES_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_analytics
+      MONGO_DATABASE_URL: mongodb://admin:password.intern@mongo:27017/devboard_analytics?authSource=admin
+      MONGO_DB_NAME: devboard_analytics
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  analytics-ingest-worker:
+    build:
+      context: ../devboard-analytics
+      dockerfile: Dockerfile
+    container_name: sma-analytics-ingest-worker
+    volumes:
+      - ../devboard-analytics:/app
+    command: python -m app.workers.ingest_worker
+    env_file:
+      - ../devboard-analytics/.env
+    environment:
+      MONGO_DATABASE_URL: mongodb://admin:password.intern@mongo:27017/devboard_analytics?authSource=admin
+      MONGO_DB_NAME: devboard_analytics
+    depends_on:
+      mongo:
+        condition: service_healthy
+      analytics:
+        condition: service_started
+      redis:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  analytics-aggregation-worker:
+    build:
+      context: ../devboard-analytics
+      dockerfile: Dockerfile
+    container_name: sma-analytics-aggregation-worker
+    volumes:
+      - ../devboard-analytics:/app
+    command: python -m app.workers.aggregation_worker
+    env_file:
+      - ../devboard-analytics/.env
+    environment:
+      POSTGRES_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_analytics
+      MONGO_DATABASE_URL: mongodb://admin:password.intern@mongo:27017/devboard_analytics?authSource=admin
+      MONGO_DB_NAME: devboard_analytics
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      analytics:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  analytics-daily-scheduler-worker:
+    build:
+      context: ../devboard-analytics
+      dockerfile: Dockerfile
+    container_name: sma-analytics-daily-scheduler-worker
+    volumes:
+      - ../devboard-analytics:/app
+    command: python -m app.workers.daily_scheduler_worker
+    env_file:
+      - ../devboard-analytics/.env
+    environment:
+      POSTGRES_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_analytics
+      MONGO_DATABASE_URL: mongodb://admin:password.intern@mongo:27017/devboard_analytics?authSource=admin
+      MONGO_DB_NAME: devboard_analytics
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      analytics:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  frontend:
+    build:
+      context: ../devboard-frontend
+      dockerfile: Dockerfile
+    container_name: sma-frontend
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../devboard-frontend:/app
+      - /app/node_modules
+    environment:
+      API_URL: http://issue-tracker:8000
+    depends_on:
+      - issue-tracker
+    networks:
+      - devboard-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: sma-minio
+    ports:
+      - "9000:9000"   # S3 API — app connects here
+      - "9001:9001"   # web console
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password.intern
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - devboard-network
+
+volumes:
+  postgres-data:
+  mongo-data:
+  redis-data:
+  minio_data:
+
+networks:
+  devboard-network:
+    driver: bridge
+    name: devboard-network
