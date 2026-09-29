@@ -163,7 +163,7 @@ services:
     env_file:
       - ../devboard-integrations/.env
     environment:
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/devboard_integrations
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/devboard_integrations
     depends_on:
       postgres:
         condition: service_healthy
