@@ -325,12 +325,11 @@ services:
     build:
       context: ../devboard-frontend
       dockerfile: Dockerfile
+      args:
+        API_URL: http://issue-tracker:8000
     container_name: sma-frontend
     ports:
       - "3000:3000"
-    volumes:
-      - ../devboard-frontend:/app
-      - /app/node_modules
     environment:
       API_URL: http://issue-tracker:8000
     depends_on:
