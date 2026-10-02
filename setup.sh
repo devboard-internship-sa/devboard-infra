@@ -44,6 +44,7 @@ REPOS=(
   devboard-email
   devboard-integrations
   devboard-analytics
+  devboard-chat
   devboard-docs
   devboard-frontend
 )
@@ -185,8 +186,10 @@ create_env devboard-email          email.env.example
 create_env devboard-integrations   integrations.env.example
 create_env devboard-analytics      analytics.env.example
 create_env devboard-issue-tracker  issue-tracker.env.example
+create_env devboard-chat           chat.env.example
 
 warn "Edit ../devboard-email/.env to add your SMTP credentials before starting services."
+warn "Edit ../devboard-chat/.env to add your GEMINI_API_KEY before starting the chat service."
 
 # ── 5. Start infrastructure ───────────────────────────────────────────────────
 
@@ -391,6 +394,7 @@ echo "    integrations   →  http://localhost:8002"
 echo "    auth           →  http://localhost:8003"
 echo "    email          →  http://localhost:8004"
 echo "    analytics      →  http://localhost:8005"
+echo "    chat           →  http://localhost:8006"
 echo ""
 echo "  Infrastructure:"
 echo "    MinIO console  →  http://localhost:9001  ($MINIO_ROOT_USER / $MINIO_ROOT_PASS)"
@@ -400,4 +404,7 @@ echo ""
 warn "SMTP credentials are NOT set automatically."
 warn "Edit ../devboard-email/.env — add SMTP_USER and SMTP_PASSWORD — then run:"
 warn "  docker compose -f devboard-infra/docker-compose.yml restart email"
+warn "GEMINI_API_KEY is NOT set automatically."
+warn "Edit ../devboard-chat/.env — add GEMINI_API_KEY — then run:"
+warn "  docker compose -f devboard-infra/docker-compose.yml restart chat"
 echo ""

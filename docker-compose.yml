@@ -66,6 +66,7 @@ services:
       DEVBOARD_INTEGRATIONS_URL: http://integrations:8002
       DEVBOARD_EMAIL_URL: http://email:8004
       DEVBOARD_ANALYTICS_URL: http://analytics:8005
+      DEVBOARD_CHAT_URL: http://chat:8006
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,6 +79,8 @@ services:
       email:
         condition: service_started
       analytics:
+        condition: service_started
+      chat:
         condition: service_started
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -316,6 +319,27 @@ services:
         condition: service_healthy
       analytics:
         condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - devboard-network
+
+  chat:
+    build:
+      context: ../devboard-chat
+      dockerfile: Dockerfile
+    container_name: sma-chat
+    ports:
+      - "8006:8006"
+    volumes:
+      - ../devboard-chat:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8006 --reload
+    env_file:
+      - ../devboard-chat/.env
+    environment:
+      DEVBOARD_ISSUE_TRACKER_URL: http://issue-tracker:8000
+    depends_on:
+      - issue-tracker
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
